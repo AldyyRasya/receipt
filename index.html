@@ -71,6 +71,8 @@ h4{font-size:1.1rem;margin:20px 0 8px}
 #msg{font-weight:700;min-height:1.4em;margin:6px 0 12px}
 .foot{text-align:center;margin-top:44px;font-size:.9rem}
 .foot a{color:var(--ink);font-weight:700}
+#toast{position:fixed;left:14px;right:14px;bottom:14px;max-width:452px;margin:auto;background:var(--yel);color:#000;border:3px solid #000;box-shadow:var(--sh);padding:12px 14px;font-weight:700;transform:translateY(160%);transition:transform .35s cubic-bezier(.2,1.4,.4,1);z-index:9}
+#toast.on{transform:none}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -135,6 +137,7 @@ h4{font-size:1.1rem;margin:20px 0 8px}
  <div class="foot">Dibuat dengan gaya neo-brutalism. Terinspirasi dari receiptify.herokuapp.com</div>
 </div>
 
+<div id="toast" role="status"></div>
 <script>
 const $=s=>document.querySelector(s);
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
@@ -154,7 +157,7 @@ const fmt=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floo
 const parse=v=>{const p=String(v).split(':').map(Number);return p.some(isNaN)?0:p.reduce((a,b)=>a*60+b,0)};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const show=id=>{document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));$(id).classList.add('on');window.scrollTo(0,0)};
-const say=m=>{$('#msg').textContent=m;$('#msg0').textContent=m};
+let tt;const say=m=>{$('#msg').textContent=m;$('#msg0').textContent=m;const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),8000)};
 
 function renderReceipt(anim){
  const n=new Date(),D=['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'],M=['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
@@ -221,10 +224,18 @@ async function callback(){
  history.replaceState({},'',REDIR);
 }
 const token=()=>(+ls.get('exp')>Date.now()?ls.get('tok'):null);
+function explain(st,m){const l=(m||'').toLowerCase();
+ if(l.includes('premium'))return 'Spotify menolak (403): pemilik app wajib punya Spotify Premium aktif.';
+ if(l.includes('regist')||l.includes('not allowed'))return 'Spotify menolak (403): akun ini belum terdaftar di User Management app. Tambahkan, lalu Log out dan login lagi.';
+ if(st===403)return 'Spotify menolak (403)'+(m?': '+m:'')+'. Coba Log out lalu login lagi. Kalau tetap, pemilik app mungkin butuh Premium.';
+ if(st===401)return 'Sesi Spotify berakhir. Silakan login lagi.';
+ return 'Spotify error '+st+(m?': '+m:'')}
 async function api(path,opt={}){
  const t=token();if(!t){say('Sesi habis. Silakan login lagi.');throw 0}
  const r=await fetch('https://api.spotify.com/v1'+path,{method:opt.method||'GET',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:opt.body?JSON.stringify(opt.body):undefined});
- if(!r.ok){say('Spotify error '+r.status);throw new Error(r.status)}return r.status===204?{}:r.json();
+ if(!r.ok){let m='';try{m=(await r.json()).error.message||''}catch(e){}
+  if(r.status===401){ls.del('tok');ls.del('exp')}
+  say(explain(r.status,m));const er=new Error(m);er.status=r.status;throw er}return r.status===204?{}:r.json();
 }
 const mapT=t=>({t:t.name,a:t.artists[0].name,d:Math.round(t.duration_ms/1000),uri:t.uri});
 const mapA=a=>({t:a.name,a:'',d:0});
@@ -240,10 +251,16 @@ $('#out').onclick=()=>{['tok','exp','verifier'].forEach(ls.del);show('#v-login')
 
 $('#sr').onclick=async()=>{
  const q=$('#q').value.trim();if(!q)return;
- if(!token()){say('Pencarian butuh login Spotify. Kamu tetap bisa tambah manual.');return}
- try{const art=metric==='artists',j=await api(`/search?type=${art?'artist':'track'}&limit=5&q=`+encodeURIComponent(q)),items=(art?j.artists:j.tracks).items;
-  window._hits=items.map(art?mapA:mapT);
-  $('#hits').innerHTML=window._hits.map((x,i)=>`<div class="hit" style="animation-delay:${i*.05}s"><span><b>${esc(x.t)}</b>${x.a?'<br>'+esc(x.a)+' · '+fmt(x.d):''}</span><button class="sm mint" data-i="${i}">Tambah</button></div>`).join('')||'Tidak ada hasil.'}catch(e){}
+ const art=metric==='artists',box=$('#hits');let items=null,src='';
+ box.textContent='Mencari…';
+ if(token()){try{const j=await api(`/search?type=${art?'artist':'track'}&limit=10&q=`+encodeURIComponent(q));
+  items=(art?j.artists:j.tracks).items.map(art?mapA:mapT);src='Spotify'}catch(e){}}
+ if(!items){try{const r=await fetch('https://itunes.apple.com/search?media=music&limit=10&entity='+(art?'musicArtist':'song')+'&term='+encodeURIComponent(q));
+  const j=await r.json();
+  items=j.results.map(x=>art?{t:x.artistName,a:'',d:0}:{t:x.trackName,a:x.artistName,d:Math.round((x.trackTimeMillis||0)/1000)}).filter(x=>x.t);src='Apple Music'}
+  catch(e){box.textContent='Pencarian gagal. Cek koneksi, atau pakai tambah manual.';return}}
+ window._hits=items;
+ box.innerHTML=items.length?`<div style="font-size:.8rem;font-weight:700;margin-bottom:6px">Sumber hasil: ${src}</div>`+items.map((x,i)=>`<div class="hit" style="animation-delay:${i*.04}s"><span><b>${esc(x.t)}</b>${x.a?'<br>'+esc(x.a)+' · '+fmt(x.d):''}</span><button class="sm mint" data-i="${i}">Tambah</button></div>`).join(''):'Tidak ada hasil.';
 };
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter')$('#sr').click()});
 $('#hits').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
