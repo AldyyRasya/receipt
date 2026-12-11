@@ -89,17 +89,16 @@ h4{font-size:1.1rem;margin:20px 0 8px}
   <button class="mint" id="login">Log in with Spotify</button>
   <div class="panel" style="margin-top:6px">
    <h4 style="margin-top:0">Tanpa Spotify Premium</h4>
-   <p style="margin:0 0 10px;font-size:.92rem">Pakai akun Last.fm (gratis). Cukup masukkan username, tanpa login.</p>
-   <input id="lfu" placeholder="Username Last.fm" autocomplete="off" aria-label="Username Last.fm">
-   <button class="blue" id="lflogin" style="margin:12px 0 0">Buat struk dari Last.fm</button>
+   <p style="margin:0 0 10px;font-size:.92rem">Pakai ListenBrainz (gratis, tanpa API key). Cukup masukkan username, dan profilmu harus publik.</p>
+   <input id="lfu" placeholder="Username ListenBrainz" autocomplete="off" aria-label="Username ListenBrainz">
+   <button class="blue" id="lflogin" style="margin:12px 0 0">Buat struk dari ListenBrainz</button>
   </div>
   <button id="demo">Coba dulu tanpa login</button>
   <details class="mini" id="setup">
-   <summary>Pengaturan (cukup sekali)</summary>
+   <summary>Pengaturan Spotify (cukup sekali)</summary>
    <div id="setS"><p>Spotify: daftarkan Redirect URI ini di dashboard app kamu, lalu tempel Client ID.</p>
    <p><code id="ruri"></code></p><input id="cid" placeholder="Spotify Client ID" autocomplete="off"></div>
-   <div id="setL"><p>Last.fm API key (gratis, langsung jadi di last.fm/api/account/create):</p>
-   <input id="lfk" placeholder="Last.fm API key" autocomplete="off"></div>
+   
   </details>
   <div id="msg0" style="font-weight:700;margin-top:14px"></div>
  </section>
@@ -153,15 +152,12 @@ const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:
 const REDIR=location.origin+location.pathname;
 /* Opsional: isi sekali di sini supaya pengunjung tidak perlu mengisi apa pun */
 const SPOTIFY_CLIENT_ID='';
-const LASTFM_API_KEY='';
-const CID=()=>SPOTIFY_CLIENT_ID||ls.get('cid')||'',LFK=()=>LASTFM_API_KEY||ls.get('lfk')||'';
+const CID=()=>SPOTIFY_CLIENT_ID||ls.get('cid')||'';
 $('#ruri').textContent=REDIR;
-$('#cid').value=ls.get('cid')||'';$('#lfk').value=ls.get('lfk')||'';$('#lfu').value=ls.get('lfu')||'';
+$('#cid').value=ls.get('cid')||'';$('#lfu').value=ls.get('lfu')||'';
 $('#cid').addEventListener('input',e=>ls.set('cid',e.target.value.trim()));
-$('#lfk').addEventListener('input',e=>ls.set('lfk',e.target.value.trim()));
 if(SPOTIFY_CLIENT_ID)$('#setS').style.display='none';
-if(LASTFM_API_KEY)$('#setL').style.display='none';
-if(SPOTIFY_CLIENT_ID&&LASTFM_API_KEY)$('#setup').style.display='none';
+if(SPOTIFY_CLIENT_ID)$('#setup').style.display='none';
 
 let tracks=[
  {t:'Blinding Lights',a:'The Weeknd',d:200},{t:'Levitating',a:'Dua Lipa',d:203},{t:'Good 4 U',a:'Olivia Rodrigo',d:178},
@@ -264,18 +260,20 @@ async function api(path,opt={}){
 }
 const mapT=t=>({t:t.name,a:t.artists[0].name,d:Math.round(t.duration_ms/1000),uri:t.uri});
 const mapA=a=>({t:a.name,a:'',d:0});
-const cache={},LP={short_term:'1month',medium_term:'6month',long_term:'12month'};
-async function lfm(method){
- const u=`https://ws.audioscrobbler.com/2.0/?method=${method}&user=${encodeURIComponent(ls.get('lfu')||'')}&api_key=${encodeURIComponent(LFK())}&format=json&limit=50&period=${LP[range]}`;
- let j;try{j=await(await fetch(u)).json()}catch(e){j=await jsonp(u)}
- if(j.error)throw new Error(j.message||'gagal');return j}
+const cache={},LP={short_term:'month',medium_term:'half_yearly',long_term:'year'};
+async function lbGet(kind){
+ const r=await fetch(`https://api.listenbrainz.org/1/stats/user/${encodeURIComponent(ls.get('lfu')||'')}/${kind}?count=50&range=${LP[range]}`);
+ if(r.status===404)throw new Error('username tidak ditemukan');
+ if(r.status===204)return null;
+ if(!r.ok)throw new Error('error '+r.status);
+ return(await r.json()).payload}
 function hint(){if(source!=='demo'&&!tracks.length)return;if(tracks.length<len)say(`Baru ada ${tracks.length} lagu. Tambah lewat pencarian untuk mengisi Top ${len}.`)}
 function refresh(){$('#pl').value=labels[range];
  if(source==='demo'){tracks=metric==='artists'?[...new Set(demoT.map(x=>x.a))].map(a=>({t:a,a:'',d:0})):demoT;renderList();renderReceipt(true);hint()}
  else load()}
 let durBusy=false;
 async function ensureDur(){
- if(source!=='lastfm'||metric==='artists'||durBusy)return;
+ if(source!=='lb'||metric==='artists'||durBusy)return;
  const need=view().filter(x=>!x.d&&x.a&&!x.nd);if(!need.length)return;
  durBusy=true;let i=0;
  const w=async()=>{while(i<need.length){const x=need[i++];
@@ -296,20 +294,20 @@ async function load(force){
    if(!window._me){try{const me=await api('/me');window._me=(me.display_name||me.id||'').toUpperCase()}catch(e){}}
    if(window._me)$('#nm').value=window._me;
   }else{
-   const j=await lfm(metric==='artists'?'user.gettopartists':'user.gettoptracks');
-   list=metric==='artists'?j.topartists.artist.map(a=>({t:a.name,a:'',d:0})):j.toptracks.track.map(t=>({t:t.name,a:t.artist.name,d:+t.duration||0}));
+   const j=await lbGet(metric==='artists'?'artists':'recordings');
+   if(!j)throw new Error('statistik periode ini belum dihitung ListenBrainz, coba lagi nanti');
+   list=metric==='artists'?(j.artists||[]).map(a=>({t:a.artist_name,a:'',d:0})):(j.recordings||[]).map(t=>({t:t.track_name,a:t.artist_name,d:0}));
   }
   cache[key]=list;tracks=list;renderList();renderReceipt(true);
-  if(!list.length)say('Tidak ada data di periode ini. Kalau baru menyambungkan Last.fm, datanya mulai terkumpul dari sekarang.');
+  if(!list.length)say('Tidak ada data di periode ini. Kalau baru menyambungkan Spotify ke ListenBrainz, datanya baru terkumpul sejak tersambung.');
   else{hint();ensureDur()}
- }catch(e){if(source==='lastfm')say('Last.fm: '+(e.message||'gagal mengambil data'))}
+ }catch(e){if(source==='lb')say('ListenBrainz: '+(e instanceof TypeError?'tidak bisa terhubung':(e.message||'gagal mengambil data')))}
 }
 $('#load').onclick=()=>source==='demo'?say('Mode coba tidak punya data akun. Login dulu.'):load(true);
 $('#lflogin').onclick=()=>{
  const u=$('#lfu').value.trim();
- if(!LFK()){$('#setup').open=true;say('Isi Last.fm API key di pengaturan dulu.');return}
- if(!u){say('Isi username Last.fm dulu.');return}
- ls.set('lfu',u);source='lastfm';$('#nm').value=u.toUpperCase();tracks=[];show('#v-app');renderList();renderReceipt(false);load()};
+ if(!u){say('Isi username ListenBrainz dulu.');return}
+ ls.set('lfu',u);source='lb';$('#nm').value=u.toUpperCase();tracks=[];show('#v-app');renderList();renderReceipt(false);load()};
 $('#out').onclick=()=>{['tok','exp','verifier'].forEach(ls.del);source='demo';resetSession();renderList();renderReceipt(false);show('#v-login')};
 
 function jsonp(url){return new Promise((res,rej)=>{
