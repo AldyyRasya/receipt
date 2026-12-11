@@ -235,6 +235,7 @@ async function api(path,opt={}){
  const r=await fetch('https://api.spotify.com/v1'+path,{method:opt.method||'GET',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:opt.body?JSON.stringify(opt.body):undefined});
  if(!r.ok){let m='';try{m=(await r.json()).error.message||''}catch(e){}
   if(r.status===401){ls.del('tok');ls.del('exp')}
+  if(r.status===403)window._spotBad=true;
   say(explain(r.status,m));const er=new Error(m);er.status=r.status;throw er}return r.status===204?{}:r.json();
 }
 const mapT=t=>({t:t.name,a:t.artists[0].name,d:Math.round(t.duration_ms/1000),uri:t.uri});
@@ -249,18 +250,28 @@ async function load(){
 $('#load').onclick=()=>token()?load():say('Kamu belum login, jadi data tidak bisa diambil.');
 $('#out').onclick=()=>{['tok','exp','verifier'].forEach(ls.del);show('#v-login')};
 
+function jsonp(url){return new Promise((res,rej)=>{
+ const cb='jp'+Math.random().toString(36).slice(2),sc=document.createElement('script');
+ const done=()=>{clearTimeout(to);delete window[cb];sc.remove()};
+ const to=setTimeout(()=>{done();rej(new Error('timeout'))},9000);
+ window[cb]=d=>{done();res(d)};
+ sc.onerror=()=>{done();rej(new Error('net'))};
+ sc.src=url+(url.includes('?')?'&':'?')+'callback='+cb;document.head.appendChild(sc)})}
+async function findMusic(q,art){
+ const e=encodeURIComponent(q);let items=[],src='';
+ if(token()&&!window._spotBad){try{const j=await api(`/search?type=${art?'artist':'track'}&limit=10&q=`+e);
+  items=(art?j.artists:j.tracks).items.map(art?mapA:mapT);src='Spotify'}catch(x){}}
+ if(!items.length){try{const j=await jsonp(`https://itunes.apple.com/search?media=music&limit=10&entity=${art?'musicArtist':'song'}&term=${e}`);
+  items=j.results.map(x=>art?{t:x.artistName,a:'',d:0}:{t:x.trackName,a:x.artistName,d:Math.round((x.trackTimeMillis||0)/1000)}).filter(x=>x.t);src='Apple Music'}catch(x){}}
+ if(!items.length){try{const j=await jsonp(`https://api.deezer.com/search${art?'/artist':''}?output=jsonp&limit=10&q=${e}`);
+  items=j.data.map(x=>art?{t:x.name,a:'',d:0}:{t:x.title,a:x.artist.name,d:x.duration||0}).filter(x=>x.t);src='Deezer'}catch(x){}}
+ return{items,src}}
 $('#sr').onclick=async()=>{
  const q=$('#q').value.trim();if(!q)return;
- const art=metric==='artists',box=$('#hits');let items=null,src='';
- box.textContent='Mencari…';
- if(token()){try{const j=await api(`/search?type=${art?'artist':'track'}&limit=10&q=`+encodeURIComponent(q));
-  items=(art?j.artists:j.tracks).items.map(art?mapA:mapT);src='Spotify'}catch(e){}}
- if(!items){try{const r=await fetch('https://itunes.apple.com/search?media=music&limit=10&entity='+(art?'musicArtist':'song')+'&term='+encodeURIComponent(q));
-  const j=await r.json();
-  items=j.results.map(x=>art?{t:x.artistName,a:'',d:0}:{t:x.trackName,a:x.artistName,d:Math.round((x.trackTimeMillis||0)/1000)}).filter(x=>x.t);src='Apple Music'}
-  catch(e){box.textContent='Pencarian gagal. Cek koneksi, atau pakai tambah manual.';return}}
+ const box=$('#hits');box.textContent='Mencari…';
+ const{items,src}=await findMusic(q,metric==='artists');
  window._hits=items;
- box.innerHTML=items.length?`<div style="font-size:.8rem;font-weight:700;margin-bottom:6px">Sumber hasil: ${src}</div>`+items.map((x,i)=>`<div class="hit" style="animation-delay:${i*.04}s"><span><b>${esc(x.t)}</b>${x.a?'<br>'+esc(x.a)+' · '+fmt(x.d):''}</span><button class="sm mint" data-i="${i}">Tambah</button></div>`).join(''):'Tidak ada hasil.';
+ box.innerHTML=items.length?`<div style="font-size:.8rem;font-weight:700;margin-bottom:6px">Sumber hasil: ${src}</div>`+items.map((x,i)=>`<div class="hit" style="animation-delay:${i*.04}s"><span><b>${esc(x.t)}</b>${x.a?'<br>'+esc(x.a)+' · '+fmt(x.d):''}</span><button class="sm mint" data-i="${i}">Tambah</button></div>`).join(''):'Tidak ada hasil. Coba kata kunci lain, atau tambah manual.';
 };
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter')$('#sr').click()});
 $('#hits').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
